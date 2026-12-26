@@ -435,6 +435,45 @@ test('restore lookup scopes recovery per tab and ignores superseded lookups or t
     conversationId: 'chat-c',
     status: 'not-found',
   })
+
+  service.removeBrowserTab(7)
+  assert.equal(state.getSnapshot().conversationRecoveryByTabId?.[7], undefined)
+})
+
+test('a second lookup on the same source tab does not cancel a valid recovery that is still current', async () => {
+  const state = new MutableChatState(chatState())
+  const service = new RendererChatConversationService(state, new MutableTabExtras({}))
+  let finishChatA!: (entry: BrowserShellChatConversationIndexEntry | null) => void
+  let finishChatB!: (entry: BrowserShellChatConversationIndexEntry | null) => void
+
+  const recoveryA = service.recoverConversationForTab(
+    { browserTabId: 7, profileId: 'profile-1', conversationId: durableEntry.conversationId },
+    () => true,
+    () => new Promise(done => { finishChatA = done }),
+  )
+  const recoveryB = service.recoverConversationForTab(
+    { browserTabId: 7, profileId: 'profile-1', conversationId: 'chat-b' },
+    () => true,
+    () => new Promise(done => { finishChatB = done }),
+  )
+
+  finishChatA(durableEntry)
+  const restoredA = await recoveryA
+  assert.equal(restoredA?.conversation.id, durableEntry.conversationId)
+  assert.equal(restoredA?.conversation.label, durableEntry.label)
+  assert.deepEqual(state.getSnapshot().conversationRecoveryByTabId?.[7], {
+    profileId: 'profile-1',
+    conversationId: 'chat-b',
+    status: 'pending',
+  })
+
+  finishChatB(null)
+  assert.equal(await recoveryB, null)
+  assert.deepEqual(state.getSnapshot().conversationRecoveryByTabId?.[7], {
+    profileId: 'profile-1',
+    conversationId: 'chat-b',
+    status: 'not-found',
+  })
 })
 
 test('late restore lookup cannot rebind a navigated, reloaded or disposed surface', async () => {

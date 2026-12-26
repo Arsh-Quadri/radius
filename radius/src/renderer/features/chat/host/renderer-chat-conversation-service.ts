@@ -594,10 +594,13 @@ export class RendererChatConversationService {
 
   readonly removeBrowserTab = (browserTabId: number): boolean => {
     this.tabExtras.removeExtras(browserTabId)
+    this.recoveryTokenByTabId.delete(browserTabId)
     return this.state.setState((previous) => {
       const { [browserTabId]: _removed, ...activeConversationIdByBrowserTabId } =
         previous.activeConversationIdByBrowserTabId
       const { [browserTabId]: _removedExtras, ...tabExtrasById } = previous.tabExtrasById
+      const { [browserTabId]: _removedRecovery, ...conversationRecoveryByTabId } =
+        previous.conversationRecoveryByTabId ?? {}
       const activeBrowserViewContext = previous.activeBrowserViewContext
         ? (() => {
             const visibleBrowserTabIds = previous.activeBrowserViewContext.visibleBrowserTabIds
@@ -615,6 +618,7 @@ export class RendererChatConversationService {
       return {
         ...previous,
         activeConversationIdByBrowserTabId,
+        conversationRecoveryByTabId,
         tabExtrasById,
         ...removePendingSeedMaps(previous, browserTabId),
         activeBrowserTabId: previous.activeBrowserTabId === browserTabId
@@ -744,14 +748,20 @@ export class RendererChatConversationService {
       }
       throw error
     }
-    if (!isCurrent() || this.recoveryTokenByTabId.get(request.browserTabId) !== token) return null
-    this.recoveryTokenByTabId.delete(request.browserTabId)
+    const isLatestRecovery = this.recoveryTokenByTabId.get(request.browserTabId) === token
+    if (isLatestRecovery) this.recoveryTokenByTabId.delete(request.browserTabId)
+    if (!isCurrent()) return null
     const runtimeUnchanged = runtimeBeforeLookup === this.state.getSnapshot().runtimeByConversationId[request.conversationId]
     const restored = this.restoreConversationFromIndex(request, entry, mayRestoreRuntime && runtimeUnchanged)
-    this.setConversationRecovery(
-      request.browserTabId,
-      restored ? null : { profileId, conversationId: request.conversationId, status: 'not-found' },
-    )
+    // Only the latest lookup for this tab may update its recovery status; an
+    // earlier still-current recovery (e.g. while openOrFocusChatTab checks a
+    // history item using the same source tab id) still restores its conversation.
+    if (isLatestRecovery) {
+      this.setConversationRecovery(
+        request.browserTabId,
+        restored ? null : { profileId, conversationId: request.conversationId, status: 'not-found' },
+      )
+    }
     return restored
   }
 
